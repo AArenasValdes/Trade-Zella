@@ -1,4 +1,3 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   DailyJournalNote,
   HTFTimeframe,
@@ -77,6 +76,7 @@ export interface TradeRow {
   psychology_tag: string;
   trading_view_url: string | null;
   screenshot_path: string | null;
+  screenshot_data_url?: string | null;
   notes: string | null;
   time_precision?: string | null;
   operational_window?: string | null;
@@ -202,7 +202,7 @@ export function mapTrade(row: TradeRow, signedScreenshotUrl?: string): Trade {
     followedPlan: row.followed_plan,
     psychologyTag: (isOneOf(row.psychology_tag, PSYCHOLOGY) ? row.psychology_tag : 'Sin clasificar'),
     tradingViewUrl: row.trading_view_url ?? undefined,
-    screenshotDataUrl: signedScreenshotUrl,
+    screenshotDataUrl: row.screenshot_data_url ?? signedScreenshotUrl,
     screenshotStoragePath: row.screenshot_path ?? undefined,
     notes: row.notes ?? undefined,
     timePrecision: row.time_precision === 'window' ? 'window' : 'exact',
@@ -255,30 +255,22 @@ function mapNote(row: NoteRow): DailyJournalNote {
   };
 }
 
-async function signedScreenshot(client: SupabaseClient, path: string | null) {
-  if (!path) return undefined;
-  const { data, error } = await client.storage.from('trade-screenshots').createSignedUrl(path, 60 * 60);
-  if (error) throw error;
-  return data.signedUrl;
+async function apiRequest<T>(resource: string, changes?: { changedRows: Record<string, unknown>[]; deletedIds: string[] }): Promise<T> {
+  const response = await fetch('/api/' + resource, changes ? {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(changes),
+  } : { cache: 'no-store' });
+  if (response.status === 401) { window.dispatchEvent(new Event('martin-os-session-expired')); throw new Error('Sesión vencida.'); }
+  if (!response.ok) throw new Error('No se pudo sincronizar la bitácora.');
+  return response.json();
 }
 
-export async function loadTradingSnapshot(client: SupabaseClient): Promise<TradingSnapshot> {
+export async function loadTradingSnapshot(): Promise<TradingSnapshot> {
   const [accountsResult, playbooksResult, tradesResult, notesResult, rulesResult] = await Promise.all([
-    client.from('trading_accounts').select('*'),
-    client.from('playbooks').select('*'),
-    client.from('trades').select('*').order('entry_date', { ascending: false }),
-    client.from('daily_journal_notes').select('*').order('note_date', { ascending: false }),
-    client.from('personal_trading_rules').select('*').order('sort_order', { ascending: true }),
+    apiRequest<{ data: AccountRow[] }>('accounts'), apiRequest<{ data: PlaybookRow[] }>('playbooks'),
+    apiRequest<{ data: TradeRow[] }>('trades'), apiRequest<{ data: NoteRow[] }>('notes'),
+    apiRequest<{ data: RuleRow[] }>('rules'),
   ]);
-  for (const result of [accountsResult, playbooksResult, tradesResult, notesResult, rulesResult]) {
-    if (result.error) throw result.error;
-  }
-
-  const tradeRows = (tradesResult.data ?? []) as unknown as TradeRow[];
-  const trades = await Promise.all(tradeRows.map(async (row) => {
-    const imageUrl = await signedScreenshot(client, row.screenshot_path);
-    return mapTrade(row, imageUrl);
-  }));
+  const trades = tradesResult.data.map((row) => mapTrade(row));
 
   return {
     accounts: ((accountsResult.data ?? []) as unknown as AccountRow[]).map((row) => ({
@@ -348,21 +340,6 @@ export function tradeToRow(trade: Trade, screenshotPath: string | null) {
   };
 }
 
-async function uploadScreenshot(client: SupabaseClient, userId: string, trade: Trade) {
-  const dataUrl = trade.screenshotDataUrl;
-  if (!dataUrl?.startsWith('data:image/')) return trade.screenshotStoragePath ?? null;
-
-  const response = await fetch(dataUrl);
-  const blob = await response.blob();
-  const path = `${userId}/${trade.id}/evidence`;
-  const { error } = await client.storage.from('trade-screenshots').upload(path, blob, {
-    upsert: true,
-    contentType: blob.type,
-  });
-  if (error) throw error;
-  return path;
-}
-
 function getChanged<T>(before: T[], after: T[], getId: (value: T) => string) {
   const previous = new Map(before.map((item) => [getId(item), JSON.stringify(item)]));
   return after.filter((item) => previous.get(getId(item)) !== JSON.stringify(item));
@@ -373,26 +350,11 @@ function getDeleted<T>(before: T[], after: T[], getId: (value: T) => string) {
   return before.map(getId).filter((id) => !currentIds.has(id));
 }
 
-async function upsertOrDelete(
-  client: SupabaseClient,
-  table: string,
-  changedRows: Record<string, unknown>[],
-  deletedIds: string[],
-  idColumn = 'id',
-) {
-  if (changedRows.length) {
-    const { error } = await client.from(table).upsert(changedRows);
-    if (error) throw error;
-  }
-  if (deletedIds.length) {
-    const { error } = await client.from(table).delete().in(idColumn, deletedIds);
-    if (error) throw error;
-  }
+async function upsertOrDelete(resource: string, changedRows: Record<string, unknown>[], deletedIds: string[]) {
+  if (changedRows.length || deletedIds.length) await apiRequest(resource, { changedRows, deletedIds });
 }
 
 export async function syncTradingChanges(
-  client: SupabaseClient,
-  userId: string,
   before: TradingSnapshot,
   after: TradingSnapshot,
 ) {
@@ -406,9 +368,8 @@ export async function syncTradingChanges(
     id: row.id, name: row.name, description: row.description,
     default_killzone: row.defaultKillzone, required_pd_arrays: row.requiredPdArrays, rules: row.rules,
   }));
-  const changedTrades = await Promise.all(getChanged(before.trades, after.trades, (row) => row.id).map(async (row) => {
-    const screenshotPath = await uploadScreenshot(client, userId, row);
-    return tradeToRow(row, screenshotPath);
+  const changedTrades = getChanged(before.trades, after.trades, (row) => row.id).map((row) => ({
+    ...tradeToRow(row, row.screenshotStoragePath ?? null), screenshot_data_url: row.screenshotDataUrl ?? null,
   }));
   const changedNotes = getChanged(Object.values(before.dailyNotes), Object.values(after.dailyNotes), (row) => row.date).map((row) => ({
     note_date: row.date, pre_market_bias: row.preMarketBias, dol_target: row.dolTarget,
@@ -422,30 +383,20 @@ export async function syncTradingChanges(
     id: row.id, rule_text: row.text, sort_order: index,
   }));
 
-  await upsertOrDelete(client, 'trading_accounts', changedAccounts,
-    getDeleted(before.accounts, after.accounts, (row) => row.id));
-  await upsertOrDelete(client, 'playbooks', changedPlaybooks,
-    getDeleted(before.playbooks, after.playbooks, (row) => row.id));
-  await upsertOrDelete(client, 'trades', changedTrades,
+  await upsertOrDelete('accounts', changedAccounts, []);
+  await upsertOrDelete('playbooks', changedPlaybooks, []);
+  await upsertOrDelete('trades', changedTrades,
     getDeleted(before.trades, after.trades, (row) => row.id));
-  await upsertOrDelete(client, 'daily_journal_notes', changedNotes,
-    getDeleted(Object.values(before.dailyNotes), Object.values(after.dailyNotes), (row) => row.date), 'note_date');
-  await upsertOrDelete(client, 'personal_trading_rules', changedRules,
+  await upsertOrDelete('notes', changedNotes,
+    getDeleted(Object.values(before.dailyNotes), Object.values(after.dailyNotes), (row) => row.date));
+  await upsertOrDelete('rules', changedRules,
     getDeleted(before.personalRules, after.personalRules, (row) => row.id));
 
-  const nextTradesById = new Map(after.trades.map((trade) => [trade.id, trade]));
-  const staleScreenshotPaths = before.trades.flatMap((trade) => {
-    if (!trade.screenshotStoragePath) return [];
-    const nextTrade = nextTradesById.get(trade.id);
-    if (!nextTrade || (!nextTrade.screenshotStoragePath && !nextTrade.screenshotDataUrl?.startsWith('data:image/'))) {
-      return [trade.screenshotStoragePath];
-    }
-    return [];
-  });
-  if (staleScreenshotPaths.length) {
-    const { error } = await client.storage.from('trade-screenshots').remove(staleScreenshotPaths);
-    if (error) throw error;
-  }
+  // Remove dependants first so an imported backup can replace accounts safely.
+  await upsertOrDelete('playbooks', [], getDeleted(before.playbooks, after.playbooks, (row) => row.id));
+  await upsertOrDelete('accounts', [], getDeleted(before.accounts, after.accounts, (row) => row.id));
+
+
 }
 
 export function mergeTradingSnapshots(local: TradingSnapshot, remote: TradingSnapshot): TradingSnapshot {

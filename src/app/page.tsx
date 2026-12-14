@@ -16,14 +16,12 @@ import { TradeFormModal } from '@/components/modals/TradeFormModal';
 import { TradeInspectorDrawer } from '@/components/modals/TradeInspectorDrawer';
 import type { Trade } from '@/types/trading';
 import { WelcomeExperience } from '@/components/views/WelcomeExperience';
-import { SupabaseAuthGate, signOutFromSupabase } from '@/components/auth/SupabaseAuthGate';
-import type { User } from '@supabase/supabase-js';
+import { PasswordAuthGate, signOut, type SessionUser } from '@/components/auth/PasswordAuthGate';
 
 const INTRO_SEEN_KEY = 'martin_os_intro_seen_v1';
 
-function TradingWorkspace({ user }: { user: User }) {
-  const martinUserId = process.env.NEXT_PUBLIC_MARTIN_USER_ID;
-  const isMartin = Boolean(martinUserId && user.id === martinUserId);
+function TradingWorkspace({ user }: { user: SessionUser }) {
+  const isMartin = true;
   const introSeenKey = `${INTRO_SEEN_KEY}_${user.id}`;
   const [introPreferenceReady, setIntroPreferenceReady] = useState(false);
   const [isWelcomeOpen, setIsWelcomeOpen] = useState(false);
@@ -95,7 +93,7 @@ function TradingWorkspace({ user }: { user: User }) {
             activeTab={activeTab}
             onToggleMobileNav={() => setIsMobileNavOpen((open) => !open)}
             signedInEmail={user.email ?? ''}
-            onSignOut={() => { void signOutFromSupabase(); }}
+            onSignOut={() => { void signOut(); }}
           />
 
           <div className="p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto space-y-6">
@@ -162,8 +160,8 @@ function TradingWorkspace({ user }: { user: User }) {
 
 export default function ZellaICTApp() {
   return (
-    <SupabaseAuthGate>
+    <PasswordAuthGate>
       {(user) => <TradingWorkspace user={user} />}
-    </SupabaseAuthGate>
+    </PasswordAuthGate>
   );
 }

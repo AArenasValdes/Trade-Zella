@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useTrading } from '@/context/TradingContext';
-import { createClient } from '@/lib/supabase/client';
 import type { Trade, TradeSourceType } from '@/types/trading';
 import type { BudgetStatus } from '@/services/ai-budget-service';
 import {
@@ -83,14 +82,7 @@ export function AiAnalystView({ onInspectTrade }: AiAnalystViewProps) {
   useEffect(() => {
     async function loadBudget() {
       try {
-        const supabase = createClient();
-        const { data: { session } } = await supabase.auth.getSession();
-        const headers: Record<string, string> = {};
-        if (session?.access_token) {
-          headers.Authorization = `Bearer ${session.access_token}`;
-        }
-
-        const res = await fetch('/api/ai-analyst/budget', { headers });
+        const res = await fetch('/api/ai-analyst/budget', { cache: 'no-store' });
         if (res.ok) {
           const data = await res.json();
           if (data.budget) {
@@ -121,18 +113,9 @@ export function AiAnalystView({ onInspectTrade }: AiAnalystViewProps) {
     setServerNotice(null);
 
     try {
-      const supabase = createClient();
-      const { data: { session } } = await supabase.auth.getSession();
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (session?.access_token) {
-        headers.Authorization = `Bearer ${session.access_token}`;
-      }
-
       const res = await fetch('/api/ai-analyst/chat', {
         method: 'POST',
-        headers,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: text,
           environment: selectedEnv,

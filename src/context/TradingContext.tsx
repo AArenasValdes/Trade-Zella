@@ -29,7 +29,6 @@ import {
   MotivationalQuote,
 } from '@/config/ict-constants';
 import { calculateDashboardMetrics } from '@/services/math-engine';
-import { createClient } from '@/lib/supabase/client';
 import {
   loadTradingSnapshot,
   mergeTradingSnapshots,
@@ -158,7 +157,8 @@ export function TradingProvider({
         const readUserValue = (key: string) => {
           const scopedValue = localStorage.getItem(scopedStorageKey(key, userId));
           if (scopedValue !== null) return scopedValue;
-          if (userId === process.env.NEXT_PUBLIC_MARTIN_USER_ID) return localStorage.getItem(key);
+          // Original owner's pre-auth local cache remains readable without public env variables.
+          if (userId === '2e75c8e4-9ceb-428e-a0fc-0ac6037dc103') return localStorage.getItem(key);
           return null;
         };
         const savedTrades = readUserValue(STORAGE_KEYS.TRADES);
@@ -249,13 +249,12 @@ export function TradingProvider({
   useEffect(() => {
     if (!isLoaded || localOnly) return;
     let active = true;
-    const client = createClient();
 
     void (async () => {
       const localSnapshot = currentSnapshotRef.current;
       let remoteSnapshot: TradingSnapshot | null = null;
       try {
-        remoteSnapshot = await loadTradingSnapshot(client);
+        remoteSnapshot = await loadTradingSnapshot();
         const mergedSnapshot = mergeTradingSnapshots(localSnapshot, remoteSnapshot);
         setTrades(mergedSnapshot.trades);
         setAccounts(mergedSnapshot.accounts);
@@ -264,12 +263,12 @@ export function TradingProvider({
         setPersonalRules(mergedSnapshot.personalRules);
         lastSyncedSnapshot.current = remoteSnapshot;
         hasLoadedRemoteSnapshot.current = true;
-        await syncTradingChanges(client, userId, remoteSnapshot, mergedSnapshot);
+        await syncTradingChanges(remoteSnapshot, mergedSnapshot);
         if (!active) return;
         lastSyncedSnapshot.current = mergedSnapshot;
         setCloudSyncStatus('synced');
       } catch (cause) {
-        console.error('Supabase initial sync failed:', cause);
+        console.error('Neon initial sync failed:', cause);
         if (!active) return;
         lastSyncedSnapshot.current = remoteSnapshot ?? localSnapshot;
         hasLoadedRemoteSnapshot.current = remoteSnapshot !== null;
@@ -284,18 +283,17 @@ export function TradingProvider({
 
   useEffect(() => {
     if (localOnly || !cloudReady || cloudSyncStatus === 'loading') return;
-    const client = createClient();
     const nextSnapshot: TradingSnapshot = { trades, accounts, playbooks, dailyNotes, personalRules };
     const timer = window.setTimeout(() => {
       syncQueue.current = syncQueue.current.then(async () => {
         const previousSnapshot = lastSyncedSnapshot.current;
         if (!previousSnapshot) return;
         try {
-          await syncTradingChanges(client, userId, previousSnapshot, nextSnapshot);
+          await syncTradingChanges(previousSnapshot, nextSnapshot);
           lastSyncedSnapshot.current = nextSnapshot;
           setCloudSyncStatus('synced');
         } catch (cause) {
-          console.error('Supabase sync failed:', cause);
+          console.error('Neon sync failed:', cause);
           setCloudSyncStatus('error');
         }
       });
@@ -315,16 +313,15 @@ export function TradingProvider({
   const retryCloudSync = useCallback(() => {
     setCloudSyncStatus('loading');
     if (hasLoadedRemoteSnapshot.current && lastSyncedSnapshot.current) {
-      const client = createClient();
       const before = lastSyncedSnapshot.current;
       const after = currentSnapshotRef.current;
       syncQueue.current = syncQueue.current.then(async () => {
         try {
-          await syncTradingChanges(client, userId, before, after);
+          await syncTradingChanges(before, after);
           lastSyncedSnapshot.current = after;
           setCloudSyncStatus('synced');
         } catch (cause) {
-          console.error('Supabase retry failed:', cause);
+          console.error('Neon retry failed:', cause);
           setCloudSyncStatus('error');
         }
       });
@@ -333,7 +330,7 @@ export function TradingProvider({
 
     setCloudReady(false);
     setCloudRetryCount((count) => count + 1);
-  }, [userId]);
+  }, []);
 
   const filteredTrades = useMemo(() => {
     return trades
