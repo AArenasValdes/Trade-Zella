@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createClient as createServerSupabase } from '@/lib/supabase/server';
-import { createClient as createDirectSupabase, type SupabaseClient } from '@supabase/supabase-js';
-import { getSupabaseConfig, hasSupabaseConfig } from '@/lib/supabase/config';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { requestSession, isSameOrigin } from '@/lib/auth/request';
+import { createBudgetClient } from '@/lib/db/budget';
+import { getDatabase } from '@/lib/db/neon';
 import { mapTrade, type TradeRow } from '@/services/cloud-sync-service';
 import {
   reserveBudgetForQuery,
@@ -19,53 +18,8 @@ import {
 } from '@/services/ai-analyst-service';
 import type { Trade, TradeSourceType } from '@/types/trading';
 
-/**
- * Resolves authenticated user from Bearer header or cookies,
- * ensuring the JWT Bearer is attached to Postgrest requests for strict RLS.
- */
-async function resolveAuthUser(req: NextRequest): Promise<{
-  user: { id: string; email?: string } | null;
-  userClient: SupabaseClient | null;
-}> {
-  const authHeader = req.headers.get('authorization');
-
-  // 1. Bearer token in header
-  if (authHeader && authHeader.startsWith('Bearer ') && hasSupabaseConfig()) {
-    const token = authHeader.slice(7).trim();
-    if (token) {
-      const { url, publishableKey } = getSupabaseConfig();
-      const userClient = createDirectSupabase(url, publishableKey, {
-        auth: { persistSession: false },
-        global: {
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      });
-
-      const { data, error } = await userClient.auth.getUser(token);
-      if (!error && data?.user) {
-        return { user: data.user, userClient };
-      }
-    }
-  }
-
-  // 2. Cookie session fallback
-  try {
-    const serverClient = await createServerSupabase();
-    const { data: { user }, error } = await serverClient.auth.getUser();
-    if (!error && user) {
-      return { user, userClient: serverClient };
-    }
-  } catch {
-    // Session not found
-  }
-
-  return { user: null, userClient: null };
-}
-
 export async function GET(req: NextRequest) {
-  const { user } = await resolveAuthUser(req);
+  const user = await requestSession(req);
   if (!user) {
     return NextResponse.json(
       { error: 'unauthorized', message: 'Inicia sesión en Martin OS para consultar el presupuesto de IA.' },
@@ -73,14 +27,15 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  const adminClient = createAdminClient();
+  const adminClient = createBudgetClient();
   const budget = await getBudgetStatus(user.id, adminClient);
   return NextResponse.json({ budget });
 }
 
 export async function POST(req: NextRequest) {
   // 1. Authenticate user
-  const { user, userClient } = await resolveAuthUser(req);
+  const user = await requestSession(req);
+  if (!isSameOrigin(req)) return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   if (!user) {
     return NextResponse.json(
       { error: 'unauthorized', message: 'Inicia sesión en Martin OS para consultar al Analista IA.' },
@@ -123,10 +78,10 @@ export async function POST(req: NextRequest) {
       : 'real';
 
   // 3. Atomically check and reserve budget before calling DeepSeek
-  const adminClient = createAdminClient();
+  const adminClient = createBudgetClient();
   const reservation = await reserveBudgetForQuery({
     userId: user.id,
-    supabaseClient: adminClient,
+    budgetClient: adminClient,
   });
 
   if (!reservation.ok) {
@@ -147,7 +102,7 @@ export async function POST(req: NextRequest) {
     await refundFailedQuery({
       reservationId: reservation.reservationId,
       userId: user.id,
-      supabaseClient: adminClient,
+      budgetClient: adminClient,
       reason: 'api_key_missing',
     });
 
@@ -162,22 +117,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // 5. Query user's trades securely on server (tenant-isolated by user_id and bearer JWT)
+  // 5. Query the fixed owner's trades on the server after cookie authentication.
   let trades: Trade[] = [];
   try {
-    if (userClient) {
-      const { data, error } = await userClient
-        .from('trades')
-        .select('*')
-        .eq('user_id', user.id)
-        .order('entry_date', { ascending: false });
-
-      if (!error && Array.isArray(data)) {
-        trades = (data as TradeRow[]).map((row) => mapTrade(row));
-      }
-    }
+    const rows = await getDatabase().query('select to_jsonb(t) as row from public.trades t where user_id = $1 order by entry_date desc', [user.id]);
+    trades = rows.map((item) => mapTrade(item.row as TradeRow));
   } catch {
-    // If Supabase query fails, continue with empty or partial trades
+    await refundFailedQuery({ reservationId: reservation.reservationId, userId: user.id, budgetClient: adminClient, reason: 'trade_query_failed' });
+    return NextResponse.json({ error: 'database_unavailable', message: 'No pudimos cargar tus operaciones.' }, { status: 503 });
   }
 
   // 6. Build grounding context using verified calculation engines (Real default)
@@ -198,7 +145,7 @@ export async function POST(req: NextRequest) {
       promptTokens: chatResult.promptTokens,
       completionTokens: chatResult.completionTokens,
       queryPreview: message,
-      supabaseClient: adminClient,
+      budgetClient: adminClient,
     });
 
     // Extract trade references that actually exist in user's trades
@@ -235,7 +182,7 @@ export async function POST(req: NextRequest) {
       await refundFailedQuery({
         reservationId: reservation.reservationId,
         userId: user.id,
-        supabaseClient: adminClient,
+        budgetClient: adminClient,
         reason: errorMessage,
       });
     } else {

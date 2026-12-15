@@ -205,7 +205,7 @@ export function CalendarView({
       weeklySummaries,
       weekendTrades,
     };
-  }, [trades, accounts, calMonth]);
+  }, [calTrades, accounts, calMonth]);
 
   const changeMonth = (delta: number) => {
     if (!calMonth) return;
@@ -318,9 +318,12 @@ export function CalendarView({
           <div className="flex flex-wrap items-center gap-3 sm:gap-4">
             <h2 className="text-base font-bold text-zinc-100 flex items-center gap-2">
               <CalendarIcon className={`w-4 h-4 ${theme.accentTextClass}`} />
-              Calendario Operativo NY — {calMonth}
+              Calendario Operativo NY
             </h2>
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <button type="button" onClick={() => { setCalMonth(todayDate.slice(0, 7)); setSelectedDay(null); }} className="px-3 py-1.5 rounded-lg bg-zinc-900 border border-white/10 text-xs text-zinc-200">Hoy</button>
+              <span className="text-lg font-bold text-zinc-100 capitalize">{new Intl.DateTimeFormat('es-CL', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(Date.UTC(Number(calMonth.slice(0, 4)), Number(calMonth.slice(5, 7)) - 1, 1)))}</span>
+              <input type="date" aria-label="Ir a fecha" value={calMonth + '-01'} onChange={(event) => { if (isValidDateKey(event.target.value)) { setCalMonth(event.target.value.slice(0, 7)); setSelectedDay(null); } }} className="rounded-lg bg-zinc-900 border border-white/10 px-2 py-1.5 text-xs text-zinc-200" />
               <button
                 onClick={() => changeMonth(-1)}
                 aria-label="Mes anterior"

@@ -10,7 +10,6 @@
  * 6. Strict confirmation of RPC settlement and refund responses (no silent success).
  */
 
-import type { SupabaseClient } from '@supabase/supabase-js';
 
 // Official DeepSeek published rates (cache miss)
 export const DEEPSEEK_OFFICIAL_RATES = {
@@ -37,7 +36,9 @@ export const MAX_OUTPUT_TOKENS_TARGET = 800;
 // Conservative upfront reservation per query ($0.010 USD covers max 8k in + 800 out)
 export const RESERVATION_AMOUNT_USD = 0.01;
 
-export type SupabaseBudgetClient = SupabaseClient;
+export interface BudgetClient {
+  rpc(name: 'reserve_ai_query' | 'settle_ai_query' | 'get_ai_budget_summary', args: Record<string, unknown>): Promise<{ data: unknown; error: { message: string } | null }>;
+}
 
 export interface BudgetStatus {
   todayQueries: number;
@@ -179,15 +180,15 @@ function defaultUnavailableBudgetStatus(billingMonth = getCurrentBillingMonth())
  */
 export async function reserveBudgetForQuery(params: {
   userId: string;
-  supabaseClient?: SupabaseBudgetClient | null;
+  budgetClient?: BudgetClient | null;
   allowTestMemoryFallback?: boolean;
 }): Promise<ReservationResult> {
-  const { userId, supabaseClient, allowTestMemoryFallback = false } = params;
+  const { userId, budgetClient, allowTestMemoryFallback = false } = params;
   const billingMonth = getCurrentBillingMonth();
 
-  if (supabaseClient) {
+  if (budgetClient) {
     try {
-      const { data, error } = await supabaseClient.rpc('reserve_ai_query', {
+      const { data, error } = await budgetClient.rpc('reserve_ai_query', {
         p_user_id: userId,
         p_billing_month: billingMonth,
         p_reserve_amount: RESERVATION_AMOUNT_USD,
@@ -201,7 +202,7 @@ export async function reserveBudgetForQuery(params: {
           ledger_id?: string;
         };
 
-        const budgetStatus = await getBudgetStatus(userId, supabaseClient, allowTestMemoryFallback);
+        const budgetStatus = await getBudgetStatus(userId, budgetClient, allowTestMemoryFallback);
 
         if (resData.success && resData.ledger_id) {
           return {
@@ -220,7 +221,7 @@ export async function reserveBudgetForQuery(params: {
         };
       }
     } catch {
-      // Supabase RPC failed
+      // PostgreSQL query failed
     }
   }
 
@@ -279,7 +280,7 @@ export async function reserveBudgetForQuery(params: {
     ok: false,
     reservationId: '',
     error: 'budget_unavailable',
-    message: 'El sistema de control presupuestario seguro no está disponible o requiere configuración de SUPABASE_SERVICE_ROLE_KEY. Consulta bloqueada preventivamente.',
+    message: 'El sistema de control presupuestario seguro no está disponible. Consulta bloqueada preventivamente.',
     budgetStatus: defaultUnavailableBudgetStatus(billingMonth),
   };
 }
@@ -295,7 +296,7 @@ export async function settleCompletedQuery(params: {
   promptTokens: number;
   completionTokens: number;
   queryPreview?: string;
-  supabaseClient?: SupabaseBudgetClient | null;
+  budgetClient?: BudgetClient | null;
   allowTestMemoryFallback?: boolean;
 }): Promise<SettlementResult> {
   const {
@@ -304,16 +305,16 @@ export async function settleCompletedQuery(params: {
     promptTokens,
     completionTokens,
     queryPreview,
-    supabaseClient,
+    budgetClient,
     allowTestMemoryFallback = false,
   } = params;
 
   const actualCostUsd = calculateDeepSeekCost(promptTokens, completionTokens, 'official');
   const totalTokens = (promptTokens || 0) + (completionTokens || 0);
 
-  if (supabaseClient && !reservationId.startsWith('res_')) {
+  if (budgetClient && !reservationId.startsWith('res_')) {
     try {
-      const { data, error } = await supabaseClient.rpc('settle_ai_query', {
+      const { data, error } = await budgetClient.rpc('settle_ai_query', {
         p_ledger_id: reservationId,
         p_user_id: userId,
         p_prompt_tokens: promptTokens,
@@ -329,7 +330,7 @@ export async function settleCompletedQuery(params: {
       if (error || !resData || resData.success !== true) {
         const errorMsg = error?.message || resData?.message || resData?.error || 'Liquidación rechazada por la base de datos.';
         if (!isTestEnvironment() && !allowTestMemoryFallback) {
-          const budgetStatus = await getBudgetStatus(userId, supabaseClient, false);
+          const budgetStatus = await getBudgetStatus(userId, budgetClient, false);
           return {
             ok: false,
             costUsd: 0,
@@ -339,7 +340,7 @@ export async function settleCompletedQuery(params: {
           };
         }
       } else {
-        const budgetStatus = await getBudgetStatus(userId, supabaseClient, allowTestMemoryFallback);
+        const budgetStatus = await getBudgetStatus(userId, budgetClient, allowTestMemoryFallback);
         return {
           ok: true,
           costUsd: actualCostUsd,
@@ -350,7 +351,7 @@ export async function settleCompletedQuery(params: {
     } catch (err: unknown) {
       if (!isTestEnvironment() && !allowTestMemoryFallback) {
         const errorObj = err as Error;
-        const budgetStatus = await getBudgetStatus(userId, supabaseClient, false);
+        const budgetStatus = await getBudgetStatus(userId, budgetClient, false);
         return {
           ok: false,
           costUsd: 0,
@@ -401,14 +402,14 @@ export async function refundFailedQuery(params: {
   reservationId: string;
   userId: string;
   reason?: string;
-  supabaseClient?: SupabaseBudgetClient | null;
+  budgetClient?: BudgetClient | null;
   allowTestMemoryFallback?: boolean;
 }): Promise<RefundResult> {
-  const { reservationId, userId, reason, supabaseClient, allowTestMemoryFallback = false } = params;
+  const { reservationId, userId, reason, budgetClient, allowTestMemoryFallback = false } = params;
 
-  if (supabaseClient && !reservationId.startsWith('res_')) {
+  if (budgetClient && !reservationId.startsWith('res_')) {
     try {
-      const { data, error } = await supabaseClient.rpc('settle_ai_query', {
+      const { data, error } = await budgetClient.rpc('settle_ai_query', {
         p_ledger_id: reservationId,
         p_user_id: userId,
         p_prompt_tokens: 0,
@@ -423,7 +424,7 @@ export async function refundFailedQuery(params: {
       if (error || !resData || resData.success !== true) {
         const errorMsg = error?.message || resData?.message || resData?.error || 'Reembolso rechazado por la base de datos.';
         if (!isTestEnvironment() && !allowTestMemoryFallback) {
-          const budgetStatus = await getBudgetStatus(userId, supabaseClient, false);
+          const budgetStatus = await getBudgetStatus(userId, budgetClient, false);
           return {
             ok: false,
             error: errorMsg,
@@ -431,7 +432,7 @@ export async function refundFailedQuery(params: {
           };
         }
       } else {
-        const budgetStatus = await getBudgetStatus(userId, supabaseClient, allowTestMemoryFallback);
+        const budgetStatus = await getBudgetStatus(userId, budgetClient, allowTestMemoryFallback);
         return {
           ok: true,
           budgetStatus,
@@ -440,7 +441,7 @@ export async function refundFailedQuery(params: {
     } catch (err: unknown) {
       if (!isTestEnvironment() && !allowTestMemoryFallback) {
         const errorObj = err as Error;
-        const budgetStatus = await getBudgetStatus(userId, supabaseClient, false);
+        const budgetStatus = await getBudgetStatus(userId, budgetClient, false);
         return {
           ok: false,
           error: errorObj?.message || 'Excepción durante reembolso en PostgreSQL.',
@@ -481,14 +482,14 @@ export async function refundFailedQuery(params: {
  */
 export async function getBudgetStatus(
   userId: string,
-  supabaseClient?: SupabaseBudgetClient | null,
+  budgetClient?: BudgetClient | null,
   allowTestMemoryFallback = false
 ): Promise<BudgetStatus> {
   const billingMonth = getCurrentBillingMonth();
 
-  if (supabaseClient) {
+  if (budgetClient) {
     try {
-      const { data, error } = await supabaseClient.rpc('get_ai_budget_summary', {
+      const { data, error } = await budgetClient.rpc('get_ai_budget_summary', {
         p_user_id: userId,
         p_billing_month: billingMonth,
       });

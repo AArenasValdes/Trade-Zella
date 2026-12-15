@@ -8,7 +8,6 @@ import { DashboardView } from '@/components/views/DashboardView';
 import { JournalView } from '@/components/views/JournalView';
 import { CalendarView } from '@/components/views/CalendarView';
 import { AnalyticsView } from '@/components/views/AnalyticsView';
-import { PlaybooksView } from '@/components/views/PlaybooksView';
 import { TradeFormModal } from '@/components/modals/TradeFormModal';
 import { TradeInspectorDrawer } from '@/components/modals/TradeInspectorDrawer';
 import type { Trade } from '@/types/trading';
@@ -94,7 +93,6 @@ function PreviewWorkspace() {
                 onInspectTrade={setInspectedTrade}
               />
             )}
-            {activeTab === 'playbooks' && <PlaybooksView />}
           </div>
         </main>
 

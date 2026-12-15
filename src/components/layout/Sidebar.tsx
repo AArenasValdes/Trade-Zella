@@ -11,7 +11,6 @@ import {
   Trash2,
   BarChart3,
   Calendar as CalendarIcon,
-  Layers,
   Target,
   Dices,
   Bot,
@@ -20,7 +19,7 @@ import {
   X,
 } from 'lucide-react';
 
-export type ActiveTab = 'dashboard' | 'calendar' | 'analytics' | 'monte-carlo' | 'ai-analyst' | 'playbooks';
+export type ActiveTab = 'dashboard' | 'calendar' | 'analytics' | 'monte-carlo' | 'ai-analyst';
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -164,7 +163,6 @@ export function Sidebar({
             { id: 'analytics', label: 'Análisis de Edge', icon: Target },
             { id: 'monte-carlo', label: 'Simulador Monte Carlo', icon: Dices },
             { id: 'ai-analyst', label: 'Analista IA', icon: Bot },
-            { id: 'playbooks', label: 'Playbooks & Setups', icon: Layers },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
