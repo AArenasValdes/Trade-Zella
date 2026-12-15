@@ -25,6 +25,10 @@ export type ReturnBase = 'constant_initial_capital' | 'r_multiple_only' | 'insuf
 export type TradeSourceType = 'real' | 'demo' | 'backtest' | 'unclassified';
 
 export type PsychologyTag =
+  | 'Ejecución correcta'
+  | 'Desviación del plan'
+  | 'Entrada anticipada'
+  | 'Salida anticipada'
   | 'A+ Alineado al Contexto HTF'
   | 'Contra Contexto Mayor'
   | 'Entrada Anticipada (Antes de 9:30)'

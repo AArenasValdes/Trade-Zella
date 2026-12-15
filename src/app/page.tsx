@@ -11,7 +11,6 @@ import { CalendarView } from '@/components/views/CalendarView';
 import { AnalyticsView } from '@/components/views/AnalyticsView';
 import { MonteCarloView } from '@/components/views/MonteCarloView';
 import { AiAnalystView } from '@/components/views/AiAnalystView';
-import { PlaybooksView } from '@/components/views/PlaybooksView';
 import { TradeFormModal } from '@/components/modals/TradeFormModal';
 import { TradeInspectorDrawer } from '@/components/modals/TradeInspectorDrawer';
 import type { Trade } from '@/types/trading';
@@ -124,7 +123,6 @@ function TradingWorkspace({ user }: { user: SessionUser }) {
 
             {activeTab === 'ai-analyst' && <AiAnalystView onInspectTrade={setInspectedTrade} />}
 
-            {activeTab === 'playbooks' && <PlaybooksView />}
           </div>
         </main>
 

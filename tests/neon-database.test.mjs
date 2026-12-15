@@ -55,6 +55,14 @@ test('NY wall-clock survives timestamp JSON mapping across DST boundaries', asyn
   assert.equal(trade.source_type, 'unclassified');
 });
 
+test('discipline categories persist while historical labels remain valid', async () => {
+  for (const tag of ['Ejecución correcta', 'Desviación del plan', 'Entrada anticipada', 'Salida anticipada', 'FOMO (Perseguir Precio)']) {
+    await db.query("update trades set psychology_tag = $1 where user_id = $2 and id = 'dst'", [tag, owner]);
+    assert.equal((await db.query("select psychology_tag from trades where user_id = $1 and id = 'dst'", [owner])).rows[0].psychology_tag, tag);
+  }
+  await assert.rejects(db.query("update trades set psychology_tag = 'desconocido' where user_id = $1 and id = 'dst'", [owner]));
+});
+
 test('real PostgreSQL functions enforce 20/day, global $5/month and retained reservations', async () => {
   const reserve = async (id, month, cost = 0.01) => (await db.query('select reserve_ai_query($1, $2, $3) as result', [id, month, cost])).rows[0].result;
   for (let i = 0; i < 20; i++) assert.equal((await reserve(owner, '2099-01')).success, true);

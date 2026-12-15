@@ -136,6 +136,7 @@ const HTF_TIMEFRAMES: readonly HTFTimeframe[] = ['1D', '4H', '2H', '30m'];
 const BIASES: readonly MarketBias[] = ['Bullish', 'Bearish', 'Neutral'];
 const GRADES: readonly SetupGrade[] = ['A+', 'B', 'C', 'FOMO', 'Sin evaluar'];
 const PSYCHOLOGY: readonly PsychologyTag[] = [
+  'Ejecución correcta', 'Desviación del plan', 'Entrada anticipada', 'Salida anticipada',
   'A+ Alineado al Contexto HTF', 'Contra Contexto Mayor', 'Entrada Anticipada (Antes de 9:30)',
   'FOMO (Perseguir Precio)', 'Revenge Trade', 'Overtrading',
   'Regla Violada (Cerrado antes de TP/SL)', 'Sin clasificar',
@@ -385,8 +386,8 @@ export async function syncTradingChanges(
 
   await upsertOrDelete('accounts', changedAccounts, []);
   await upsertOrDelete('playbooks', changedPlaybooks, []);
-  await upsertOrDelete('trades', changedTrades,
-    getDeleted(before.trades, after.trades, (row) => row.id));
+  for (const trade of changedTrades) await upsertOrDelete('trades', [trade], []);
+  await upsertOrDelete('trades', [], getDeleted(before.trades, after.trades, (row) => row.id));
   await upsertOrDelete('notes', changedNotes,
     getDeleted(Object.values(before.dailyNotes), Object.values(after.dailyNotes), (row) => row.date));
   await upsertOrDelete('rules', changedRules,

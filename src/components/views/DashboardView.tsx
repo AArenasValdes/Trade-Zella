@@ -5,7 +5,6 @@ import { useTrading } from '@/context/TradingContext';
 import { calculateDashboardMetrics } from '@/services/math-engine';
 import {
   calculatePercentageEquityCurve,
-  calculateOperationalWindowReturnStats,
   calculateWeekdayReturnStats,
   formatReturnPct,
   EquityPointPct,
@@ -176,9 +175,14 @@ export function DashboardView() {
     return calculatePercentageEquityCurve(dashboardTrades, accounts);
   }, [dashboardTrades, accounts]);
 
-  const operationalWindowStats = useMemo(() => {
-    return calculateOperationalWindowReturnStats(dashboardTrades, accounts);
-  }, [dashboardTrades, accounts]);
+  const planStats = useMemo(() => {
+    const correct = dashboardTrades.filter((trade) => trade.psychologyTag === 'Ejecución correcta').length;
+    const entry = dashboardTrades.filter((trade) => trade.psychologyTag === 'Entrada anticipada').length;
+    const exit = dashboardTrades.filter((trade) => trade.psychologyTag === 'Salida anticipada').length;
+    const unspecified = dashboardTrades.filter((trade) => trade.psychologyTag === 'Desviación del plan').length;
+    const deviations = entry + exit + unspecified;
+    return { correct, entry, exit, unspecified, deviations, classified: correct + deviations, unclassified: dashboardTrades.length - correct - deviations };
+  }, [dashboardTrades]);
 
   const weekdayStats = useMemo(() => {
     return calculateWeekdayReturnStats(dashboardTrades, accounts);
@@ -444,7 +448,8 @@ export function DashboardView() {
               </defs>
               <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#27272a" />
               <XAxis
-                dataKey="date"
+                dataKey="tradeIndex"
+                tickFormatter={(value) => equityResult.points.find((point) => point.tradeIndex === value)?.date ?? ''}
                 axisLine={false}
                 tickLine={false}
                 tick={{ fill: '#71717a', fontSize: 12 }}
@@ -457,7 +462,7 @@ export function DashboardView() {
               />
               <Tooltip content={<CustomEquityTooltip curveMode={equityResult.curveMode} />} />
               <Area
-                type="linear"
+                type="monotone"
                 dataKey={isRMode ? 'cumulativeRMultiple' : 'cumulativeReturnPct'}
                 stroke={theme.primaryHex}
                 strokeWidth={2.5}
@@ -470,80 +475,30 @@ export function DashboardView() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Rendimiento por Ventana Horaria */}
-        <div className="bg-[#111114] rounded-2xl p-6 border border-white/[0.08] flex flex-col justify-between">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-              <h2 className="text-base font-bold text-zinc-100">
-                Rendimiento por Ventana Horaria (Hora N.Y.)
-              </h2>
-              <span className="text-[11px] text-zinc-500 font-mono">
-                {operationalWindowStats.includedTradesCount} de {operationalWindowStats.totalTradesCount} ejecuciones
-              </span>
-            </div>
-            <p className="text-xs text-zinc-500 mb-4">
-              Distribución de resultados en ventanas operativas
-            </p>
-
-            <div className="h-56 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={operationalWindowStats.windows}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#27272a" />
-                  <XAxis
-                    dataKey="name"
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#a1a1aa', fontSize: 11 }}
-                  />
-                  <YAxis
-                    axisLine={false}
-                    tickLine={false}
-                    tick={{ fill: '#71717a', fontSize: 11 }}
-                    tickFormatter={(val) => `${val >= 0 ? '+' : ''}${val}`}
-                  />
-                  <Tooltip
-                    cursor={{ fill: 'rgba(255,255,255,0.03)' }}
-                    content={({ active, payload }) => {
-                      if (!active || !payload || payload.length === 0) return null;
-                      const item = payload[0].payload;
-                      return (
-                        <div className="rounded-xl border border-white/10 bg-[#09090b]/95 p-3 text-xs shadow-xl backdrop-blur-md">
-                          <p className="font-bold text-zinc-200">{item.name}</p>
-                          <p className="text-[11px] text-zinc-400 font-mono mt-0.5">{item.rangeNy}</p>
-                          <div className="mt-2 space-y-1">
-                            <p className="text-zinc-300">
-                              Resultado R:{' '}
-                              <strong className={item.sumR >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                                {item.sumR >= 0 ? `+${item.sumR}` : item.sumR}R
-                              </strong>
-                            </p>
-                            {item.returnPct !== null && (
-                              <p className="text-zinc-300">
-                                Retorno %:{' '}
-                                <strong className={item.returnPct >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                                  {formatReturnPct(item.returnPct)}
-                                </strong>
-                              </p>
-                            )}
-                            <p className="text-zinc-400 text-[11px]">{item.trades} trades · {item.winRate}% WR</p>
-                          </div>
-                        </div>
-                      );
-                    }}
-                  />
-                  <Bar dataKey="sumR" radius={[6, 6, 0, 0]}>
-                    {operationalWindowStats.windows.map((entry, index) => (
-                      <Cell
-                        key={`cell-window-${index}`}
-                        fill={entry.sumR >= 0 ? '#10b981' : '#f43f5e'}
-                      />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
+        <section className="bg-[#111114] rounded-2xl p-6 border border-white/[0.08]" aria-labelledby="plan-heading">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="plan-heading" className="text-base font-bold text-zinc-100">Cumplimiento del plan</h2>
+            <span className="text-xs text-zinc-400">{planStats.classified} clasificadas</span>
           </div>
-        </div>
+          {planStats.classified === 0 ? (
+            <p className="mt-5 text-sm text-zinc-400">Registra la disciplina de tus operaciones para ver el cumplimiento.</p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-4 mt-5">
+                <div><p className="text-2xl font-bold text-emerald-400">{Math.round(planStats.correct / planStats.classified * 100)}%</p><p className="mt-1 text-xs text-zinc-300">Ejecución correcta · {planStats.correct}</p></div>
+                <div><p className="text-2xl font-bold text-rose-400">{Math.round(planStats.deviations / planStats.classified * 100)}%</p><p className="mt-1 text-xs text-zinc-300">Desviaciones · {planStats.deviations}</p></div>
+              </div>
+              <div className="mt-5 h-2 overflow-hidden rounded-full bg-rose-500" role="img" aria-label={`Ejecución correcta: ${planStats.correct} de ${planStats.classified} operaciones clasificadas`}>
+                <div className="h-full bg-emerald-500" style={{ width: `${planStats.correct / planStats.classified * 100}%` }} />
+              </div>
+              <h3 className="mt-5 text-sm font-semibold text-zinc-200">Motivos de desviación</h3>
+              <dl className="mt-3 space-y-2 text-xs text-zinc-300">
+                {[['Entrada anticipada', planStats.entry], ['Salida anticipada', planStats.exit], ['Sin motivo especificado', planStats.unspecified]].map(([label, count]) => <div key={label} className="flex justify-between gap-4"><dt>{label}</dt><dd className="font-semibold tabular-nums">{count}</dd></div>)}
+              </dl>
+            </>
+          )}
+          {planStats.unclassified > 0 && <p className="mt-4 text-xs text-zinc-400">{planStats.unclassified} operaciones con clasificación anterior o sin clasificar quedan fuera de los porcentajes.</p>}
+        </section>
 
         {/* Rendimiento por Día de la Semana */}
         <div className="bg-[#111114] rounded-2xl p-6 border border-white/[0.08] flex flex-col justify-between">

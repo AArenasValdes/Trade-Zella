@@ -223,7 +223,11 @@ export function TradingProvider({
 
   useEffect(() => {
     if (!isLoaded) return;
-    localStorage.setItem(scopedStorageKey(STORAGE_KEYS.TRADES, userId), JSON.stringify(trades));
+    try {
+      localStorage.setItem(scopedStorageKey(STORAGE_KEYS.TRADES, userId), JSON.stringify(trades));
+    } catch (error) {
+      console.error('No se pudo guardar la copia local de operaciones:', error);
+    }
   }, [trades, isLoaded, userId]);
 
   useEffect(() => {

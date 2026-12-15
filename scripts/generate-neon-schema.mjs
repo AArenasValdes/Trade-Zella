@@ -24,6 +24,14 @@ REVOKE ALL ON FUNCTION public.settle_ai_query(UUID, UUID, INTEGER, INTEGER, NUME
 REVOKE ALL ON FUNCTION public.get_ai_budget_summary(UUID, TEXT) FROM PUBLIC;
 `;
 const extras = `
+-- Extend the original check while preserving all historical classifications.
+alter table public.trades drop constraint trades_psychology_tag_valid;
+alter table public.trades add constraint trades_psychology_tag_valid check (psychology_tag in (
+  'A+ Alineado al Contexto HTF', 'Contra Contexto Mayor', 'Entrada Anticipada (Antes de 9:30)',
+  'FOMO (Perseguir Precio)', 'Revenge Trade', 'Overtrading',
+  'Regla Violada (Cerrado antes de TP/SL)', 'Sin clasificar',
+  'Ejecución correcta', 'Desviación del plan', 'Entrada anticipada', 'Salida anticipada'
+));
 -- Evidence lives in Postgres, served only after cookie authentication.
 alter table public.trades add column screenshot_data_url text;
 alter table public.trades add constraint trades_screenshot_size check (screenshot_data_url is null or length(screenshot_data_url) <= 2000000);

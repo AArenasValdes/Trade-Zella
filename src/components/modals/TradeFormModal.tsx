@@ -11,7 +11,6 @@ import {
 } from '@/types/trading';
 import {
   INSTRUMENT_SPECS,
-  PSYCHOLOGY_TAGS,
   getInstrumentSpec,
 } from '@/config/ict-constants';
 import {
@@ -64,6 +63,7 @@ function TradeFormModalContent({
   } = useTrading();
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [imageLoading, setImageLoading] = useState(false);
   const [showOptionalPrices, setShowOptionalPrices] = useState(
     Boolean(editingTrade && (editingTrade.entryPrice > 0 || editingTrade.exitPrice > 0))
   );
@@ -84,40 +84,50 @@ function TradeFormModalContent({
 
   const instrumentSpec = getInstrumentSpec(form.symbol);
 
-  const handlePasteClipboardImage = (e: React.ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    for (let i = 0; i < items.length; i++) {
-      if (items[i].type.indexOf('image') !== -1) {
-        const file = items[i].getAsFile();
-        if (!file) continue;
-        const reader = new FileReader();
-        reader.onload = (evt) => {
-          setForm((prev) => ({
-            ...prev,
-            screenshotDataUrl: evt.target?.result as string,
-          }));
-        };
-        reader.readAsDataURL(file);
-      }
+  const loadImage = (file: File) => {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+      setFormError('Selecciona una imagen PNG, JPEG o WebP.');
+      return;
     }
-  };
-
-  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    setImageLoading(true);
     const reader = new FileReader();
-    reader.onload = (evt) => {
-      setForm((prev) => ({
-        ...prev,
-        screenshotDataUrl: evt.target?.result as string,
-      }));
+    reader.onerror = () => { setImageLoading(false); setFormError('No se pudo leer la imagen.'); };
+    reader.onload = () => {
+      const image = new window.Image();
+      image.onerror = () => { setImageLoading(false); setFormError('No se pudo abrir la imagen.'); };
+      image.onload = () => {
+        const scale = Math.min(1, 1600 / Math.max(image.width, image.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) { setImageLoading(false); setFormError('No se pudo procesar la imagen.'); return; }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        const data = canvas.toDataURL('image/webp', 0.8);
+        setImageLoading(false);
+        if (data.length > 1_900_000) { setFormError('La imagen es demasiado grande. Elige una imagen más pequeña.'); return; }
+        setFormError(null);
+        setForm((prev) => ({ ...prev, screenshotDataUrl: data }));
+      };
+      image.src = String(reader.result);
     };
     reader.readAsDataURL(file);
   };
 
+  const handlePasteClipboardImage = (e: React.ClipboardEvent) => {
+    const file = Array.from(e.clipboardData?.items ?? []).find((item) => item.type.startsWith('image/'))?.getAsFile();
+    if (file) loadImage(file);
+  };
+
+  const handleImageFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) loadImage(file);
+    e.target.value = '';
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (imageLoading) { setFormError('Espera a que termine de cargar la imagen.'); return; }
     setFormError(null);
 
     // Resolve target account without inventing fictitious capital
@@ -367,7 +377,8 @@ function TradeFormModalContent({
             </div>
 
             {/* R-Multiple */}
-            <div className="pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
               <label className="block text-xs font-semibold text-zinc-300 mb-1">
                 R-Multiple Obtenido
               </label>
@@ -376,9 +387,9 @@ function TradeFormModalContent({
                   type="text"
                   inputMode="decimal"
                   required
-                  value={form.rMultiple}
+                  value={form.outcomeMode === 'SL' && form.rMultiple ? '-' + form.rMultiple : form.rMultiple}
                   onChange={(e) => {
-                    const sanitized = e.target.value.trim().replace(/\s+/g, '');
+                    const sanitized = e.target.value.trim().replace(/\s+/g, '').replace(/^-/, '');
                     if (/^\d*(?:[.,]\d{0,2})?$/.test(sanitized)) {
                       setForm((prev) => ({ ...prev, rMultiple: sanitized }));
                     }
@@ -390,38 +401,7 @@ function TradeFormModalContent({
                   Métrica independiente en R (sin asumir 1% de riesgo).
                 </span>
               </div>
-            </div>
-          </div>
-
-          {/* 2. Resultado Económico y Duración */}
-          <div className="space-y-3 bg-[#09090B] p-4 rounded-xl border border-white/[0.08]">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-zinc-400">
-              Resultado Económico & Duración (Opcionales)
-            </h4>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-zinc-300 mb-1">
-                  Rentabilidad neta % (Opcional)
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={form.realizedNetReturnPct}
-                  onChange={(e) => {
-                    const sanitized = e.target.value.trim().replace(/\s+/g, '');
-                    if (/^\d*(?:[.,]\d{0,4})?$/.test(sanitized)) {
-                      setForm((prev) => ({ ...prev, realizedNetReturnPct: sanitized }));
-                    }
-                  }}
-                  placeholder="Ej: 1.50 (dejar vacío si es desconocido)"
-                  className={`w-full px-3 py-2 text-xs rounded-xl border border-white/10 bg-zinc-900 text-zinc-100 font-mono focus:outline-none focus:ring-2 ${theme.ringClass}`}
-                />
-                <span className="text-[10px] text-zinc-500 block mt-0.5">
-                  Si se omite o limpia, se preservará como &quot;Sin dato&quot; (`null`) sin alterar P&amp;L.
-                </span>
               </div>
-
               <div>
                 <label className="block text-xs font-semibold text-zinc-300 mb-1">
                   Duración del Trade en minutos (Opcional)
@@ -453,18 +433,21 @@ function TradeFormModalContent({
                 Estado Emocional / Disciplina
               </label>
               <select
-                value={form.psychologyTag}
-                onChange={(e) =>
-                  setForm({ ...form, psychologyTag: e.target.value as PsychologyTag })
-                }
+                value={['Desviación del plan', 'Entrada anticipada', 'Salida anticipada'].includes(form.psychologyTag) ? 'Desviación del plan' : form.psychologyTag}
+                onChange={(e) => setForm((prev) => ({ ...prev, psychologyTag: e.target.value as PsychologyTag }))}
                 className={`w-full px-3 py-2 text-xs bg-zinc-900 text-zinc-100 rounded-xl border border-white/10 focus:outline-none focus:ring-2 ${theme.ringClass}`}
               >
-                {PSYCHOLOGY_TAGS.map((tag) => (
-                  <option key={tag} value={tag}>
-                    {tag}
-                  </option>
-                ))}
+                {!['Ejecución correcta', 'Desviación del plan', 'Entrada anticipada', 'Salida anticipada'].includes(form.psychologyTag) && <option value={form.psychologyTag}>{form.psychologyTag === 'Sin clasificar' ? 'Seleccionar' : form.psychologyTag + ' (histórico)'}</option>}
+                <option value="Ejecución correcta">Ejecución correcta</option>
+                <option value="Desviación del plan">Desviación del plan</option>
               </select>
+              {['Desviación del plan', 'Entrada anticipada', 'Salida anticipada'].includes(form.psychologyTag) && (
+                <select aria-label="Motivo de desviación" value={form.psychologyTag} onChange={(e) => setForm((prev) => ({ ...prev, psychologyTag: e.target.value as PsychologyTag }))} className={`mt-2 w-full px-3 py-2 text-xs bg-zinc-900 text-zinc-100 rounded-xl border border-white/10 focus:outline-none focus:ring-2 ${theme.ringClass}`}>
+                  <option value="Desviación del plan">Sin motivo especificado</option>
+                  <option value="Entrada anticipada">Entrada anticipada</option>
+                  <option value="Salida anticipada">Salida anticipada</option>
+                </select>
+              )}
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
