@@ -11,7 +11,7 @@ Configurar en `.env.local` y en Vercel, tanto Preview como Production:
 | `DATABASE_URL` | Conexión Neon PostgreSQL con TLS, base `martin_os`. |
 | `APP_PASSWORD` | Contraseña privada del único acceso. |
 | `AUTH_SECRET` | Al menos 32 bytes aleatorios para firmar sesiones HS256. |
-| `SINGLE_USER_ID` | UUID original de Martín: `2e75c8e4-9ceb-428e-a0fc-0ac6037dc103`. |
+| `SINGLE_USER_ID` | UUID del propietario confirmado en el respaldo de Auth. |
 | `DEEPSEEK_API_KEY` | Clave existente de DeepSeek; necesaria para respuestas pagadas V4b. |
 
 Ninguna variable necesita prefijo `NEXT_PUBLIC_`. Retirar las variables Supabase de Vercel al cambiar el despliegue. La sesión dura siete días; cookie `HttpOnly`, `SameSite=Strict`, `Secure` en producción. Logout elimina la cookie del navegador. Rotar `AUTH_SECRET` invalida todas las sesiones emitidas. El acceso limita globalmente a 50 intentos por 15 minutos, con contador PostgreSQL compartido entre instancias.
@@ -26,7 +26,7 @@ Se conservan las claves locales existentes, el respaldo JSON v3 y el UUID origin
 4. Comparación PostgreSQL de cada columna original y conteo de cada tabla antes del commit. Cualquier diferencia provoca rollback. Ejecutar otra vez sobre base existente se rechaza.
 5. `node --env-file=.env.local scripts/smoke-neon.mjs <ruta-al-backup.json>` comprueba filas exactas, bloqueo entre dos conexiones, liquidación y límites US$5/mes y 20/día. Todas las escrituras de prueba se revierten.
 
-Las seis operaciones del respaldo inicial se reparten 4 para Martín y 2 para otro propietario. El respaldo del proyecto pausado, fechado **27 de noviembre de 2026**, conserva las cuatro de Martín y contiene diez posteriores del otro propietario; los dos históricos restantes se recuperaron del respaldo inicial. Resultado reconciliado: **16 operaciones, incluidos los seis históricos `unclassified`**, sin reasignar propietarios. La app muestra únicamente las cuatro del UUID configurado, por decisión del propietario del repositorio.
+Las seis operaciones del respaldo inicial se reparten 2 para Martín y 4 para otro propietario. El respaldo del proyecto pausado, fechado **27 de noviembre de 2026**, contiene diez operaciones posteriores de Martín. Sus dos históricos se recuperaron del respaldo inicial. Resultado reconciliado: **16 operaciones, incluidos los seis históricos `unclassified`**, sin reasignar propietarios. La cuenta confirmada de Martín tiene 12 operaciones, 6 notas y 2 cuentas de trading.
 
 Los nuevos adjuntos PNG/JPEG/WebP se guardan en una columna adicional, `screenshot_data_url`, dentro de Postgres y se entregan solo mediante API autenticada. Límite de 2 MB de texto por imagen. Si un respaldo contiene referencias a Storage, el importador se detiene hasta migrar esos objetos.
 
